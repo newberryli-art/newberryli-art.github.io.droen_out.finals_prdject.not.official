@@ -68,11 +68,43 @@ const player = {
   x: 90, y: 300, speed: 2.5, radius: 13
 };
 
+
 const friends = [
-  {x: 55, y: 330, color: "#eeeeeb"},
-  {x: 35, y: 300, color: "#aeb9c1"},
-  {x: 55, y: 270, color: "#d0d4cf"}
+  {
+    x: 55,
+    y: 330,
+    name: "Pip",
+    sprite: 0,
+    detection: 85,
+    speed: 1.7
+  },
+  {
+    x: 35,
+    y: 300,
+    name: "Moss",
+    sprite: 1,
+    detection: 65,
+    speed: 1.5
+  },
+  {
+    x: 55,
+    y: 270,
+    name: "Wick",
+    sprite: 2,
+    detection: 105,
+    speed: 1.9
+  }
 ];
+const friendSprites = [
+  {x: 897, y: 5, w: 25, h: 20},
+  {x: 927, y: 5, w: 25, h: 20},
+  {x: 957, y: 5, w: 25, h: 20}
+];
+
+// Player artwork source rectangle.
+const playerSprite = {
+  x: 8, y: 3, w: 110, h: 65
+};
 
 const objects = [
   {x: 230, y: 160, type: "crate"},
@@ -296,7 +328,9 @@ function pushObject(){
 function updateTraps(){
   traps.forEach(t=>{
     if(!t.found){
-      const spotted=friends.some(f=>distance(f,t)<75);
+    const spotted = friends.some(
+  f => distance(f,t) < f.detection
+);
       if(spotted){
         t.found=true;
         statusText.textContent="Your friends spotted a hidden trap!";
@@ -346,8 +380,27 @@ function draw(){
   drawObjects();
   drawTraps();
 
-  friends.forEach(f=>drawCharacter(f.x,f.y,f.color));
-  drawCharacter(player.x,player.y,"#101b39",true);
+
+  friends.forEach(friend => {
+  drawSprite(
+    playerArt,
+    friendSprites[friend.sprite],
+    friend.x,
+    friend.y,
+    35,
+    27
+  );
+});
+
+// Draw the player.
+drawSprite(
+  playerArt,
+  playerSprite,
+  player.x,
+  player.y,
+  95,
+  60
+);
   drawCharacter(enemy.x,enemy.y,"#171b2b",true);
 
   drawFlood();
@@ -407,8 +460,77 @@ document.addEventListener("keydown",e=>{
 document.addEventListener("keyup",e=>{
   keys[e.key.toLowerCase()]=false;
 });
+const ctx = canvas.getContext("2d");
+ 
+// DROWN OUT - ORIGINAL ARTWORK
+
+const playerSheet = new Image();
+playerSheet.src = "assets/blue-trio-sprites.jpg";
+
+const birdSheet = new Image();
+birdSheet.src = "assets/corvid-bird-sprites.jpg";
+
+// Prepare sprite sheets by removing their flat backgrounds.
+function prepareSheet(image) {
+  const buffer = document.createElement("canvas");
+  buffer.width = image.width;
+  buffer.height = image.height;
+
+  const bctx = buffer.getContext("2d");
+  bctx.drawImage(image, 0, 0);
+
+  const pixels = bctx.getImageData(
+    0, 0, buffer.width, buffer.height
+  );
+
+  const data = pixels.data;
+  const bg = [
+    data[0],
+    data[1],
+    data[2]
+  ];
+
+  for (let i = 0; i < data.length; i += 4) {
+    const difference =
+      Math.abs(data[i] - bg[0]) +
+      Math.abs(data[i+1] - bg[1]) +
+      Math.abs(data[i+2] - bg[2]);
+
+    if (difference < 65) {
+      data[i+3] = 0;
+    }
+  }
+
+  bctx.putImageData(pixels, 0, 0);
+  return buffer;
+}
+
+let playerArt = null;
+let birdArt = null;
+
+playerSheet.onload = () => {
+  playerArt = prepareSheet(playerSheet);
+};
+
+birdSheet.onload = () => {
+  birdArt = prepareSheet(birdSheet);
+};
+
+// Draw one selected sprite from a sheet.
+function drawSprite(sheet, source, x, y, width, height) {
+  if (!sheet) return;
+
+  ctx.drawImage(
+    sheet,
+    source.x, source.y,
+    source.w, source.h,
+    x - width/2, y - height/2,
+    width, height
+  );
+}
 
 loop();
 </script>
 </body>
 </html>
+
