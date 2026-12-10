@@ -1,0 +1,414 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Drown Out</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #101e29;
+    color: #dce9e9;
+    font-family: Georgia, serif;
+    text-align: center;
+  }
+  h1 {
+    letter-spacing: 8px;
+    margin: 18px 0 5px;
+    color: #b5d2d0;
+  }
+  #game {
+    display: block;
+    width: min(96vw, 960px);
+    height: auto;
+    margin: 15px auto;
+    border: 3px solid #526d70;
+    background: #426d79;
+  }
+  #instructions {
+    margin: 10px auto 25px;
+    max-width: 800px;
+    line-height: 1.7;
+    color: #bdcecb;
+    padding: 0 12px;
+  }
+</style>
+</head>
+<body>
+
+<h1>DROWN OUT</h1>
+<p>A journey through the forgotten wetlands.</p>
+
+<canvas id="game" width="960" height="600"></canvas>
+
+<div id="instructions">
+  <b>WASD / Arrow keys:</b> Move |
+  <b>E:</b> Push objects |
+  <b>R:</b> Restart<br>
+  Stay close to your three friends. They can detect hidden traps.
+  Watch the water level!
+  <p id="status">Find a way through the bog.</p>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const statusText = document.getElementById("status");
+
+const keys = {};
+let gameOver = false;
+let won = false;
+let flood = 0;
+let floodDirection = 1;
+let elapsed = 0;
+
+const player = {
+  x: 90, y: 300, speed: 2.5, radius: 13
+};
+
+const friends = [
+  {x: 55, y: 330, color: "#eeeeeb"},
+  {x: 35, y: 300, color: "#aeb9c1"},
+  {x: 55, y: 270, color: "#d0d4cf"}
+];
+
+const objects = [
+  {x: 230, y: 160, type: "crate"},
+  {x: 330, y: 380, type: "peat"},
+  {x: 450, y: 220, type: "brick"},
+  {x: 610, y: 420, type: "crate"},
+  {x: 730, y: 170, type: "peat"}
+];
+
+const traps = [
+  {x: 280, y: 280, found: false},
+  {x: 540, y: 340, found: false},
+  {x: 770, y: 390, found: false}
+];
+
+const enemy = {x: 900, y: 520, speed: 0.65};
+
+const reeds = [];
+for(let i=0;i<45;i++){
+  reeds.push({
+    x: Math.random()*960,
+    y: Math.random()*600,
+    h: 12+Math.random()*22
+  });
+}
+
+function distance(a,b){
+  return Math.hypot(a.x-b.x,a.y-b.y);
+}
+
+function drawBackground(){
+  ctx.fillStyle="#426d79";
+  ctx.fillRect(0,0,960,600);
+
+  // Muddy paths
+  ctx.fillStyle="#354e4c";
+  ctx.fillRect(0,270,960,75);
+  ctx.fillRect(400,0,65,600);
+
+  // Water patches
+  ctx.fillStyle="#315e70";
+  ctx.fillRect(120,30,170,120);
+  ctx.fillRect(570,40,190,100);
+  ctx.fillRect(680,450,230,110);
+
+  // Reeds
+  reeds.forEach(r=>{
+    ctx.strokeStyle="#263f39";
+    ctx.lineWidth=3;
+    ctx.beginPath();
+    ctx.moveTo(r.x,r.y);
+    ctx.lineTo(r.x-3,r.y-r.h);
+    ctx.stroke();
+    ctx.fillStyle="#273c35";
+    ctx.beginPath();
+    ctx.arc(r.x-3,r.y-r.h,3,0,Math.PI*2);
+    ctx.fill();
+  });
+
+  // Exit
+  ctx.fillStyle="#b3a77c";
+  ctx.fillRect(905,245,35,90);
+  ctx.fillStyle="#d3c49a";
+  ctx.font="14px Georgia";
+  ctx.fillText("EXIT",900,230);
+}
+
+function drawCharacter(x,y,color,wing=false){
+  ctx.save();
+  ctx.translate(x,y);
+
+  // Body
+  ctx.fillStyle=color;
+  ctx.beginPath();
+  ctx.ellipse(0,0,17,10,0,0,Math.PI*2);
+  ctx.fill();
+
+  // Head
+  ctx.beginPath();
+  ctx.arc(12,-8,7,0,Math.PI*2);
+  ctx.fill();
+
+  // Beak
+  ctx.fillStyle="#c5a56b";
+  ctx.beginPath();
+  ctx.moveTo(17,-9);
+  ctx.lineTo(25,-6);
+  ctx.lineTo(17,-4);
+  ctx.fill();
+
+  // Eye
+  ctx.fillStyle="#101923";
+  ctx.beginPath();
+  ctx.arc(14,-10,1.5,0,Math.PI*2);
+  ctx.fill();
+
+  // Wing
+  ctx.fillStyle="#24394a";
+  ctx.beginPath();
+  ctx.ellipse(-2,-2,11,5,-0.3,0,Math.PI*2);
+  ctx.fill();
+
+  if(wing){
+    ctx.fillStyle="#172c45";
+    ctx.beginPath();
+    ctx.moveTo(-5,-5);
+    ctx.lineTo(-20,-25);
+    ctx.lineTo(9,-12);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawObjects(){
+  objects.forEach(o=>{
+    ctx.fillStyle =
+      o.type==="crate" ? "#76563d" :
+      o.type==="peat" ? "#493c32" : "#888b82";
+
+    ctx.fillRect(o.x-15,o.y-15,30,30);
+
+    ctx.strokeStyle="#242f30";
+    ctx.lineWidth=2;
+    ctx.strokeRect(o.x-15,o.y-15,30,30);
+
+    if(o.type==="crate"){
+      ctx.beginPath();
+      ctx.moveTo(o.x-13,o.y-13);
+      ctx.lineTo(o.x+13,o.y+13);
+      ctx.moveTo(o.x+13,o.y-13);
+      ctx.lineTo(o.x-13,o.y+13);
+      ctx.stroke();
+    }
+  });
+}
+
+function drawTraps(){
+  traps.forEach(t=>{
+    if(t.found){
+      ctx.fillStyle="#d6a15c";
+      ctx.beginPath();
+      ctx.arc(t.x,t.y,10,0,Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle="#202c30";
+      ctx.font="12px Arial";
+      ctx.fillText("!",t.x-3,t.y+4);
+    }
+  });
+}
+
+function drawFlood(){
+  if(flood>20){
+    ctx.fillStyle=`rgba(35,110,145,${flood/180})`;
+    ctx.fillRect(0,0,960,600);
+  }
+
+  ctx.fillStyle="#d8e9e7";
+  ctx.fillRect(20,18,180,12);
+
+  ctx.fillStyle="#387c9c";
+  ctx.fillRect(20,18,180*(flood/100),12);
+
+  ctx.strokeStyle="#d8e9e7";
+  ctx.strokeRect(20,18,180,12);
+
+  ctx.fillStyle="white";
+  ctx.font="13px Georgia";
+  ctx.fillText("WATER LEVEL",20,46);
+}
+
+function movePlayer(){
+  let dx=0,dy=0;
+
+  if(keys["ArrowLeft"]||keys["a"])dx--;
+  if(keys["ArrowRight"]||keys["d"])dx++;
+  if(keys["ArrowUp"]||keys["w"])dy--;
+  if(keys["ArrowDown"]||keys["s"])dy++;
+
+  const length=Math.hypot(dx,dy)||1;
+  dx=dx/length*player.speed;
+  dy=dy/length*player.speed;
+
+  const nx=player.x+dx;
+  const ny=player.y+dy;
+
+  if(nx>15&&nx<945)player.x=nx;
+  if(ny>55&&ny<585)player.y=ny;
+}
+
+function moveFriends(){
+  friends.forEach((f,i)=>{
+    const target = i===0 ? player :
+      friends[i-1];
+
+    const d=distance(f,target);
+
+    if(d>32){
+      f.x+=(target.x-f.x)/d*1.7;
+      f.y+=(target.y-f.y)/d*1.7;
+    }
+  });
+}
+
+function pushObject(){
+  objects.forEach(o=>{
+    if(distance(player,o)<48){
+      const dx=o.x-player.x;
+      const dy=o.y-player.y;
+      const d=Math.hypot(dx,dy)||1;
+
+      o.x+=dx/d*24;
+      o.y+=dy/d*24;
+
+      o.x=Math.max(20,Math.min(940,o.x));
+      o.y=Math.max(55,Math.min(580,o.y));
+    }
+  });
+}
+
+function updateTraps(){
+  traps.forEach(t=>{
+    if(!t.found){
+      const spotted=friends.some(f=>distance(f,t)<75);
+      if(spotted){
+        t.found=true;
+        statusText.textContent="Your friends spotted a hidden trap!";
+      }
+    }
+  });
+}
+
+function updateEnemy(){
+  const d=distance(enemy,player);
+
+  if(d>1){
+    enemy.x+=(player.x-enemy.x)/d*enemy.speed;
+    enemy.y+=(player.y-enemy.y)/d*enemy.speed;
+  }
+
+  if(d<23){
+    gameOver=true;
+    statusText.textContent="The creature caught you in the bog. Press R to restart.";
+  }
+}
+
+function updateFlood(){
+  elapsed++;
+
+  if(elapsed%15===0){
+    flood+=0.7*floodDirection;
+
+    if(flood>=100)floodDirection=-1;
+    if(flood<=0)floodDirection=1;
+  }
+
+  if(flood>90){
+    statusText.textContent="The flash flood is rising! Keep moving!";
+    if(Math.random()<0.025){
+      player.speed=1.7;
+    }else{
+      player.speed=2.5;
+    }
+  }else{
+    player.speed=2.5;
+  }
+}
+
+function draw(){
+  drawBackground();
+  drawObjects();
+  drawTraps();
+
+  friends.forEach(f=>drawCharacter(f.x,f.y,f.color));
+  drawCharacter(player.x,player.y,"#101b39",true);
+  drawCharacter(enemy.x,enemy.y,"#171b2b",true);
+
+  drawFlood();
+
+  if(gameOver||won){
+    ctx.fillStyle="rgba(5,12,20,0.8)";
+    ctx.fillRect(0,0,960,600);
+
+    ctx.fillStyle="#e5e7df";
+    ctx.textAlign="center";
+    ctx.font="42px Georgia";
+    ctx.fillText(won?"YOU ESCAPED":"DROWN OUT",480,275);
+    ctx.font="20px Georgia";
+    ctx.fillText(won?"The journey continues...":"Lost to the wetlands.",480,320);
+    ctx.fillText("Press R to restart",480,365);
+    ctx.textAlign="left";
+  }
+}
+
+function update(){
+  if(gameOver||won)return;
+
+  movePlayer();
+  moveFriends();
+  updateTraps();
+  updateEnemy();
+  updateFlood();
+
+  if(player.x>900&&player.y>245&&player.y<335){
+    won=true;
+    statusText.textContent="You escaped the first bog!";
+  }
+}
+
+function loop(){
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+document.addEventListener("keydown",e=>{
+  keys[e.key.toLowerCase()]=true;
+
+  if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "].includes(e.key)){
+    e.preventDefault();
+  }
+
+  if(e.key.toLowerCase()==="e"&&!e.repeat){
+    pushObject();
+  }
+
+  if(e.key.toLowerCase()==="r"){
+    location.reload();
+  }
+});
+
+document.addEventListener("keyup",e=>{
+  keys[e.key.toLowerCase()]=false;
+});
+
+loop();
+</script>
+</body>
+</html>
