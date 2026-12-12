@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drown Out — Above-ground puzzle adventure</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101e29;color:#dce9e9;font-family:Georgia,serif;text-align:center; image-rendering:pixelated}
+h1{letter-spacing:.25em;color:#b5d2d0;margin:16px 0 4px;text-shadow:2px 2px #152b3b}p{margin:5px 12px 10px;color:#bdcecb}
+#game{display:block;width:min(98vw,1100px);height:auto;margin:12px auto;border:3px solid #263f4b;background:#83a6a0;image-rendering:pixelated; image-rendering:crisp-edges}
+#help{max-width:1050px;margin:0 auto 24px;padding:0 14px;line-height:1.6;color:#bdcecb}
+#status{color:#f0dfb2;min-height:1.5em}kbd{background:#263c47;border:1px solid #58717a;border-radius:4px;padding:2px 6px;color:white}
+</style>
+</head>
+<body>
+<h1>DROWN OUT</h1>
+<p>An above-ground journey through the forgotten wetlands.</p>
+<canvas id="game" width="1000" height="560"></canvas>
+<div id="help">
+<b>Move:</b> <kbd>A</kbd>/<kbd>D</kbd> or arrows &nbsp; <b>Jump:</b> <kbd>Space</kbd>/<kbd>W</kbd>/<kbd>↑</kbd> &nbsp;
+<b>Push / interact:</b> <kbd>E</kbd> &nbsp; <b>Restart:</b> <kbd>R</kbd>
+<p id="status">Pip, Moss, and Wick are with you. Find a way past the old sluice gate.</p>
+<small>Keep your friends nearby: they can spot hidden traps. Solve the ground puzzles to open the route.</small>
+</div>
+<script>
+"use strict";
+const canvas=document.getElementById("game"),outputCtx=canvas.getContext("2d"),statusEl=document.getElementById("status");
+// Render the whole world on a deliberately small pixel canvas, then enlarge it
+// with nearest-neighbour scaling to match the chunky pixels in the original art.
+const pixelCanvas=document.createElement("canvas");pixelCanvas.width=500;pixelCanvas.height=280;
+const ctx=pixelCanvas.getContext("2d");ctx.scale(2,2);ctx.imageSmoothingEnabled=false;
+outputCtx.imageSmoothingEnabled=false;
+const CW=canvas.width,CH=canvas.height,WORLD=3300,GROUND=455,keys={};
+const img={};["player","pip","moss","wick"].forEach(n=>{img[n]=new Image();img[n].src="assets/"+n+".png";});
+let frame=0,won=false,dead=false,camera=0,noticeTimer=0;
+const player={x:105,y:GROUND-66,vx:0,vy:0,w:82,h:56,speed:3.15,onGround:false,face:1};
+const friends=[
+ {name:"Pip",sprite:"pip",x:35,y:GROUND-60,w:76,h:49,detection:85,offset:0},
+ {name:"Moss",sprite:"moss",x:8,y:GROUND-60,w:76,h:49,detection:65,offset:1},
+ {name:"Wick",sprite:"wick",x:-20,y:GROUND-60,w:76,h:49,detection:105,offset:2}
+];
+const platforms=[
+ {x:0,y:GROUND,w:720,h:180},{x:790,y:GROUND,w:620,h:180},{x:1480,y:GROUND,w:580,h:180},
+ {x:2140,y:GROUND,w:1160,h:180},
+ {x:490,y:365,w:155,h:18},{x:980,y:360,w:170,h:18},{x:1220,y:315,w:130,h:18},
+ {x:1740,y:365,w:160,h:18},{x:2400,y:360,w:160,h:18},{x:2700,y:320,w:180,h:18}
+];
+const blocks=[
+ {x:560,y:GROUND-34,w:38,h:34,type:"crate",movable:true},
+ {x:1090,y:GROUND-38,w:44,h:38,type:"peat",movable:true},
+ {x:1650,y:GROUND-36,w:44,h:36,type:"log",movable:true}
+];
+const plate={x:1320,y:GROUND-8,w:48,h:8,active:false};
+const gate={x:1960,y:GROUND-150,w:34,h:150,open:false};
+const exit={x:3190,y:GROUND-95,w:48,h:95};
+const traps=[{x:860,y:GROUND-10,found:false},{x:1790,y:GROUND-10,found:false},{x:2510,y:GROUND-10,found:false}];
+const birds=[
+ {x:1040,y:GROUND-52,kind:"Marsh Bird",lines:["The old sluice only opens when the stone plate is held down.","Those peat blocks are heavier than they look.","Your little companions seem clever. Listen to them."],i:0},
+ {x:2280,y:GROUND-52,kind:"Old Swan",lines:["The path beyond here is still above the water.","A good team can move almost anything.","The wetlands remember every footstep."],i:0}
+];
+function say(t){statusEl.textContent=t;noticeTimer=220}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+function rects(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y}
+function drawSprite(name,x,y,w,h,flip=false){
+ const im=img[name];if(!im.complete||!im.naturalWidth)return;
+ ctx.save();if(flip){ctx.translate(x+w,y);ctx.scale(-1,1);ctx.drawImage(im,0,0,w,h)}else ctx.drawImage(im,x,y,w,h);ctx.restore();
+}
+function worldToScreen(x){return x-camera}
+function drawSky(){
+ const g=ctx.createLinearGradient(0,0,0,CH);g.addColorStop(0,"#79a9ad");g.addColorStop(.62,"#a6b7a0");g.addColorStop(1,"#d0c49a");ctx.fillStyle=g;ctx.fillRect(0,0,CW,CH);
+ // distant hills and trees, all above-ground
+ for(let i=0;i<13;i++){let x=(i*310-camera*.28)%(CW+400)-130;ctx.fillStyle=i%2?"#55766d":"#648276";ctx.beginPath();ctx.moveTo(x,GROUND-65);ctx.lineTo(x+80,GROUND-190-(i%3)*24);ctx.lineTo(x+175,GROUND-65);ctx.fill();}
+ for(let i=0;i<22;i++){let x=(i*173-camera*.52)%(CW+240)-100;let y=GROUND-38-(i%3)*10;ctx.fillStyle="#294d43";ctx.fillRect(x+24,y-90,13,95);ctx.beginPath();ctx.arc(x+30,y-100,48,0,Math.PI*2);ctx.arc(x,y-74,35,0,Math.PI*2);ctx.arc(x+65,y-72,39,0,Math.PI*2);ctx.fill();}
+ // cloud wisps
+ ctx.fillStyle="rgba(225,237,218,.5)";for(let i=0;i<5;i++){let x=(i*270-camera*.12)%(CW+200)-80;ctx.beginPath();ctx.ellipse(x,75+i%2*38,55,12,0,0,Math.PI*2);ctx.fill();}
+}
+function drawTerrain(){
+ for(const p of platforms){let x=worldToScreen(p.x);if(x+p.w<0||x>CW)continue;
+  ctx.fillStyle=p.y===GROUND?"#493f32":"#594936";ctx.fillRect(x,p.y,p.w,p.h);
+  ctx.fillStyle="#536d48";ctx.fillRect(x,p.y,p.w,9);
+  ctx.strokeStyle="#263c32";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x,p.y+8);ctx.lineTo(x+p.w,p.y+8);ctx.stroke();
+  for(let j=0;j<p.w;j+=38){ctx.strokeStyle="#342f29";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x+j+7,p.y+20);ctx.lineTo(x+j+18,p.y+30);ctx.stroke();}
+ }
+ // water below the broken sections
+ ctx.fillStyle="#39768a";ctx.fillRect(worldToScreen(720),GROUND+55,70,80);ctx.fillRect(worldToScreen(1410),GROUND+55,70,80);ctx.fillRect(worldToScreen(2060),GROUND+55,80,80);
+ for(let x=0;x<CW;x+=45){ctx.strokeStyle="rgba(176,220,211,.45)";ctx.beginPath();ctx.moveTo(x,GROUND+67+Math.sin((x+frame)*.03)*3);ctx.lineTo(x+25,GROUND+67);ctx.stroke();}
+ // reeds
+ for(let i=0;i<42;i++){let wx=(i*97+35)%WORLD,x=worldToScreen(wx);if(x<-20||x>CW+20)continue;let y=GROUND-8-(i%4)*4;ctx.strokeStyle="#304e3e";ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(x,y);ctx.quadraticCurveTo(x-9,y-25,x-5,y-48-(i%4)*6);ctx.stroke();ctx.fillStyle="#354b39";ctx.beginPath();ctx.ellipse(x-5,y-50-(i%4)*6,5,13,-.35,0,Math.PI*2);ctx.fill();}
+}
+function drawBlocks(){
+ for(const b of blocks){let x=worldToScreen(b.x);if(x+b.w<0||x>CW)continue;
+  ctx.fillStyle=b.type==="crate"?"#805c3d":b.type==="peat"?"#574538":"#776c4c";ctx.fillRect(x,b.y,b.w,b.h);
+  ctx.strokeStyle="#282f2c";ctx.lineWidth=3;ctx.strokeRect(x+1,b.y+1,b.w-2,b.h-2);
+  if(b.type==="crate"){ctx.beginPath();ctx.moveTo(x+4,b.y+4);ctx.lineTo(x+b.w-4,b.y+b.h-4);ctx.moveTo(x+b.w-4,b.y+4);ctx.lineTo(x+4,b.y+b.h-4);ctx.stroke();}
+  if(b.type==="log"){ctx.strokeStyle="#b79b6b";ctx.lineWidth=2;for(let k=0;k<3;k++){ctx.beginPath();ctx.moveTo(x+5,b.y+8+k*9);ctx.lineTo(x+b.w-5,b.y+8+k*9);ctx.stroke();}}
+ }
+ // pressure plate and gate
+ let px=worldToScreen(plate.x);ctx.fillStyle=plate.active?"#d8c36e":"#7b7760";ctx.fillRect(px,plate.y,plate.w,plate.h);ctx.strokeStyle="#263a32";ctx.strokeRect(px,plate.y,plate.w,plate.h);
+ let gx=worldToScreen(gate.x);if(!gate.open){ctx.fillStyle="#514b3e";ctx.fillRect(gx,gate.y,gate.w,gate.h);ctx.strokeStyle="#222e2c";ctx.lineWidth=4;ctx.strokeRect(gx,gate.y,gate.w,gate.h);for(let y=gate.y+12;y<gate.y+gate.h;y+=22){ctx.beginPath();ctx.moveTo(gx,y);ctx.lineTo(gx+gate.w,y);ctx.stroke();}}
+ else{ctx.fillStyle="#d5c18a";ctx.font="14px Georgia";ctx.fillText("GATE OPEN",gx-35,gate.y-12);}
+}
+function drawTrapMarks(){
+ traps.forEach(t=>{if(t.found){let x=worldToScreen(t.x);ctx.fillStyle="#d9a15c";ctx.beginPath();ctx.arc(x,t.y-16,10,0,Math.PI*2);ctx.fill();ctx.fillStyle="#28332d";ctx.font="bold 15px Arial";ctx.fillText("!",x-3,t.y-11);}});
+}
+function drawBirds(){
+ birds.forEach(b=>{let x=worldToScreen(b.x);if(x<-100||x>CW+100)return;ctx.fillStyle="#14223d";ctx.beginPath();ctx.ellipse(x,b.y,25,14,0,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(x+18,b.y-12,10,0,Math.PI*2);ctx.fill();ctx.fillStyle="#d7d6c8";ctx.fillRect(x+21,b.y-16,4,3);
+  ctx.fillStyle="#f0e2b6";ctx.font="13px Georgia";ctx.textAlign="center";ctx.fillText(b.kind,x,b.y-34);if(Math.abs(player.x-b.x)<95)ctx.fillText("E: talk",x,b.y-52);ctx.textAlign="left";});
+}
+function drawFriends(){
+ friends.forEach((f,i)=>{let x=worldToScreen(f.x),y=f.y;drawSprite(f.sprite,x-f.w/2,y-f.h/2,f.w,f.h,player.face<0);
+  // Always-visible name tag with a soft backing.
+  ctx.font="bold 12px Georgia";let tw=ctx.measureText(f.name).width+14;ctx.fillStyle="rgba(18,35,42,.82)";ctx.fillRect(x-tw/2,y-f.h/2-22,tw,17);ctx.fillStyle="#f0e5c4";ctx.textAlign="center";ctx.fillText(f.name,x,y-f.h/2-9);ctx.textAlign="left";
+ });
+}
+function drawPlayer(){drawSprite("player",worldToScreen(player.x)-player.w/2,player.y-player.h/2,player.w,player.h,player.face<0);}
+function drawHUD(){
+ ctx.fillStyle="rgba(17,34,39,.78)";ctx.fillRect(14,12,290,46);ctx.fillStyle="#f0e5c4";ctx.font="14px Georgia";ctx.fillText("WETLANDS  •  ABOVE-GROUND ROUTE",26,31);ctx.font="12px Georgia";ctx.fillText("Puzzle: move the peat block onto the stone plate",26,48);
+ if(won||dead){ctx.fillStyle="rgba(8,18,24,.82)";ctx.fillRect(0,0,CW,CH);ctx.fillStyle="#f1e8ce";ctx.textAlign="center";ctx.font="42px Georgia";ctx.fillText(won?"THE WAY IS OPEN":"BACK TO THE BOG",CW/2,CH/2-15);ctx.font="19px Georgia";ctx.fillText(won?"You and your friends made it through.":"Press R to try again.",CW/2,CH/2+28);ctx.textAlign="left";}
+}
+function updatePlayer(){
+ const left=keys.a||keys.arrowleft,right=keys.d||keys.arrowright;
+ player.vx=(right?1:0)-(left?1:0);player.vx*=player.speed;if(player.vx)player.face=Math.sign(player.vx);
+ if((keys[" "]||keys.w||keys.arrowup)&&player.onGround){player.vy=-10.8;player.onGround=false;}
+ const oldY=player.y;player.x=clamp(player.x+player.vx,player.w/2,WORLD-player.w/2);
+ player.vy=Math.min(12,player.vy+.48);player.y+=player.vy;player.onGround=false;
+ for(const p of platforms){if(player.x+player.w/2>p.x&&player.x-player.w/2<p.x+p.w&&oldY+player.h/2<=p.y+7&&player.y+player.h/2>=p.y&&player.vy>=0){player.y=p.y-player.h/2;player.vy=0;player.onGround=true;}}
+ // Fall recovery keeps the adventure playable if a jump is missed.
+ if(player.y>CH+180){player.x=Math.max(80,player.x-90);player.y=GROUND-player.h/2;player.vy=0;say("The muddy water carried you back to solid ground.");}
+}
+function updateFriends(){
+ friends.forEach((f,i)=>{let targetX=player.x-(i+1)*65,dx=targetX-f.x;f.x+=clamp(dx,-2.7-i*.12,2.7+i*.12);
+  // Their feet stay on the same terrain level; no wing animation.
+  let ground=GROUND;for(const p of platforms){if(f.x>p.x&&f.x<p.x+p.w&&p.y<ground&&p.y>=GROUND-150)ground=p.y;}
+  f.y+=(ground-f.h/2-f.y)*.24;
+ });
+}
+function updatePuzzle(){
+ const b=blocks.find(o=>o.type==="peat");
+ plate.active=!!(b&&Math.abs((b.x+b.w/2)-(plate.x+plate.w/2))<28&&Math.abs((b.y+b.h)-GROUND)<16);
+ gate.open=plate.active;
+ if(gate.open&&frame%30===0)say("The pressure plate is down. The sluice gate has opened!");
+}
+function updateTraps(){
+ traps.forEach(t=>{if(t.found)return;const who=friends.find(f=>Math.abs(f.x-t.x)<f.detection);if(who){t.found=true;say(who.name+" spotted a hidden trap!");}});
+}
+function interact(){
+ const b=blocks.find(o=>Math.abs(player.x-(o.x+o.w/2))<76&&Math.abs((player.y+player.h/2)-(b.y+b.h/2))<55);
+ if(b){const dir=player.x<b.x?1:-1;b.x=clamp(b.x+dir*38,0,WORLD-b.w);say("You pushed the "+b.type+" block.");return;}
+ const bird=birds.find(b=>Math.abs(player.x-b.x)<85&&Math.abs(player.y-b.y)<90);
+ if(bird){say(bird.kind+": "+bird.lines[bird.i]);bird.i=(bird.i+1)%bird.lines.length;return;}
+ say("Move closer to a block or a character to interact.");
+}
+function update(){
+ if(won||dead)return;frame++;updatePlayer();updateFriends();updatePuzzle();updateTraps();
+ if(!gate.open&&player.x+player.w/2>gate.x&&player.x<gate.x+gate.w){player.x=gate.x-player.w/2-2;player.vx=0;say("The sluice gate is shut. Find the pressure plate.");}
+ if(player.x>exit.x&&gate.open){won=true;say("You opened the way through the wetlands!");}
+ camera=clamp(player.x-CW*.36,0,WORLD-CW);
+ if(noticeTimer>0)noticeTimer--;
+}
+function draw(){
+ drawSky();drawTerrain();drawBlocks();drawTrapMarks();drawBirds();drawFriends();drawPlayer();drawHUD();
+}
+function loop(){update();draw();outputCtx.clearRect(0,0,canvas.width,canvas.height);outputCtx.imageSmoothingEnabled=false;outputCtx.drawImage(pixelCanvas,0,0,canvas.width,canvas.height);requestAnimationFrame(loop);}
+document.addEventListener("keydown",e=>{let k=e.key.toLowerCase();keys[k]=true;if(["arrowleft","arrowright","arrowup"," "].includes(k))e.preventDefault();if(k==="e"&&!e.repeat&&!won&&!dead)interact();if(k==="r")location.reload();});
+document.addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+loop();
+</script>
+</body>
+</html>
